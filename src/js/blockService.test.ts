@@ -101,6 +101,36 @@ describe('blockService', (): void => {
     ]);
   });
 
+  // 応答を待っている間のタブはurlもtitleも空で、行き先はpendingUrlにだけ入る。
+  // 空のまま保存すると、元のタブは閉じるので行き先がどこにも残らない
+  test('createBlocks 読み込みが始まったばかりのタブは行き先のURLで保存する', async (): Promise<void> => {
+    compressSpy.mockImplementation(actualCompress);
+    mockItemQuota(8192);
+    const tabs = [
+      { url: '', pendingUrl: 'https://example.com/loading', title: '' },
+      // 開いているページから移動中のタブは、表示中のページを保存する
+      {
+        url: 'https://example.com/shown',
+        pendingUrl: 'https://example.com/next',
+        title: 'shown',
+      },
+      { url: '', title: 'no url' },
+    ] as chrome.tabs.Tab[];
+
+    const [block] = await blockService.createBlocks(tabs, new Date(0));
+
+    expect(block!.tabs).toEqual([
+      // 名前が空だと、一覧に出ても文字がなくて押せない
+      {
+        url: 'https://example.com/loading',
+        title: 'https://example.com/loading',
+      },
+      { url: 'https://example.com/shown', title: 'shown' },
+      // 行き先が分からなくても、urlを欠いた壊れたタブにはしない
+      { url: '', title: 'no url' },
+    ]);
+  });
+
   // 分けすぎると、全体の上限を早く使い切る
   test('createBlocks 余裕を残して入るだけ詰める', async (): Promise<void> => {
     compressSpy.mockImplementation(actualCompress);
