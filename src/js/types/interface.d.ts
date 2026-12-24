@@ -28,6 +28,12 @@ export namespace model {
     starred?: boolean;
   }
 
+  /**
+   * まだstorageに書いていないブロック。
+   * indexNumは書き込む直前に、保存済みのブロックと重ならないよう割り当てる
+   */
+  type NewBlock = Omit<Block, 'indexNum'>;
+
   interface Tab {
     url: string;
     title: string;

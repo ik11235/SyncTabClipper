@@ -114,19 +114,68 @@ export namespace chromeService {
     }
 
     /**
-     * まだ使われていない最小のindexを返す。
+     * まだ使われていないindexを、小さいほうから必要な数だけ返す。
      * indexを単調に進められなくなったときの逃げ道なので、
      * 空いている番号を埋める形で採番する
      * @param {[number, unknown][]} blockData 保存されているブロックのデータ
-     * @return {number} 未使用のindex
+     * @param {number} count 必要なindexの数
+     * @return {number[]} 未使用のindex。昇順
      */
-    function smallestUnusedIndex(blockData: [number, unknown][]): number {
+    function smallestUnusedIndexes(
+      blockData: [number, unknown][],
+      count: number,
+    ): number[] {
       const used = new Set(blockData.map(([indexNum]) => indexNum));
-      let indexNum = 0;
-      while (used.has(indexNum)) {
-        indexNum += 1;
+      const indexes: number[] = [];
+      for (let indexNum = 0; indexes.length < count; indexNum += 1) {
+        if (!used.has(indexNum)) {
+          indexes.push(indexNum);
+        }
       }
-      return indexNum;
+      return indexes;
+    }
+
+    /**
+     * storage.syncの1件に収まる保存データかを返す(#263)。
+     * Chromeは、値をJSONにしたバイト数とキーの長さの合計を上限と比べる。
+     * 保存する値は文字列なので、中の引用符はエスケープの分だけ増える。
+     * Chromeは`<`とU+2028/2029も\uXXXXの6バイトにするため、
+     * JSON.stringifyの結果を同じ長さに揃えてから数える
+     * @param {string} data 保存データ
+     * @param {number} [reserveBytes] あとから書き足すために残しておくバイト数
+     * @return {boolean} 収まるならtrue
+     */
+    export function fitsInItem(data: string, reserveBytes = 0): boolean {
+      const json = JSON.stringify(data).replace(/[<\u2028\u2029]/g, '\\u0000');
+      // indexは書き込む直前に決まるので、いちばん長いキーで見積もる
+      const keyLength = tabKey(Number.MAX_SAFE_INTEGER).length;
+      return (
+        new TextEncoder().encode(json).length + keyLength + reserveBytes <=
+        chrome.storage.sync.QUOTA_BYTES_PER_ITEM
+      );
+    }
+
+    /**
+     * 新しいブロックを保存する。
+     * 全ブロックとt_lenを1回のsetにまとめる。Chromeはsetの中に上限を
+     * 超える分が1件でもあると何も書かないため、一部だけ保存された状態に
+     * ならない。失敗したら例外になるので、呼び出し側は解決を待ってから
+     * 元のタブを閉じること
+     * @param {model.NewBlock[]} blocks 保存するブロック。1件以上
+     * @return {Promise<void>}
+     */
+    export async function addBlocks(blocks: model.NewBlock[]): Promise<void> {
+      const data = await Promise.all(blocks.map(blockService.deflateBlock));
+      // 採番から書き込みまでの間に他の保存が入ると同じindexを使ってしまう。
+      // 時間のかかる圧縮を済ませてから採番し、その間を短くする
+      const indexes = await getNextBlockIndexes(blocks.length);
+      const items: { [key: string]: string } = {
+        [tabLengthKey]: String(Math.max(...indexes) + 1),
+      };
+      indexes.forEach((indexNum, i) => {
+        items[tabKey(indexNum)] = data[i]!;
+      });
+      return chrome.storage.sync.set(items);
     }
 
     export async function setBlock(block: model.Block): Promise<void> {
@@ -179,19 +228,29 @@ export namespace chromeService {
      * @return {Promise<number>} 未使用のindex
      */
     export async function getNextBlockIndex(): Promise<number> {
+      return (await getNextBlockIndexes(1))[0]!;
+    }
+
+    /**
+     * 次に保存する複数のブロックに割り当てるindexを返す
+     * @param {number} count 必要なindexの数
+     * @return {Promise<number[]>} 未使用のindex。昇順
+     */
+    async function getNextBlockIndexes(count: number): Promise<number[]> {
       const items = await getAllSyncItems();
       const blockData = blockDataOf(items);
       const nextIndex = blockData.reduce(
         (next, [indexNum]) => Math.max(next, indexNum + 1),
         tabLengthHintOf(items),
       );
-      if (Number.isSafeInteger(nextIndex)) {
-        return nextIndex;
+      // 先に足すと安全な整数を超えて丸められ、判定をすり抜ける
+      if (nextIndex <= Number.MAX_SAFE_INTEGER - (count - 1)) {
+        return Array.from({ length: count }, (_, i) => nextIndex + i);
       }
       // 安全な整数を超えるindexで保存すると、書いたキーをblockIndexOfが
       // 拾えなくなり、保存したブロックが一覧にも出ず削除もできなくなる。
       // ここまで来たらindexの単調性は諦めて、空いている番号を使う
-      return smallestUnusedIndex(blockData);
+      return smallestUnusedIndexes(blockData, count);
     }
 
     export async function getAllBlock(): Promise<model.BlockEntry[]> {
@@ -412,6 +471,41 @@ export namespace chromeService {
     export async function get(): Promise<string | null> {
       const item = await chrome.storage.local.get([errorKey]);
       return (item[errorKey] as string | undefined) ?? null;
+    }
+  }
+
+  /**
+   * エラーではないお知らせ。service workerからtabsページへ、
+   * storage.local経由で伝える。errorLogと違いバッジは付けない
+   * （失敗したように見えるため。お知らせを出す保存の後はtabsページが開く）
+   */
+  export namespace notice {
+    export const noticeKey = 'notice';
+
+    /**
+     * お知らせを保存する。まだ読まれていないものは置き換える
+     * @param {string} message 表示する文面
+     * @return {Promise<void>}
+     */
+    export async function set(message: string): Promise<void> {
+      await chrome.storage.local.set({ [noticeKey]: message });
+    }
+
+    /**
+     * 保存されたお知らせを消す
+     * @return {Promise<void>}
+     */
+    export async function clear(): Promise<void> {
+      await chrome.storage.local.remove(noticeKey);
+    }
+
+    /**
+     * 保存されたお知らせを取得する
+     * @return {Promise<string | null>} 文面。未保存ならnull
+     */
+    export async function get(): Promise<string | null> {
+      const item = await chrome.storage.local.get([noticeKey]);
+      return (item[noticeKey] as string | undefined) ?? null;
     }
   }
 

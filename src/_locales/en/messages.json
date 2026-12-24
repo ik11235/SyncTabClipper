@@ -225,5 +225,21 @@
         "content": "$3"
       }
     }
+  },
+  "content_msg_block_split": {
+    "message": "The tabs did not fit in one block, so they were saved as $count$ blocks.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "content_msg_tab_too_large": {
+    "message": "\"$title$\" is too large to be saved, so no tabs were saved. Your open tabs were not closed. Close that tab and try saving again.",
+    "placeholders": {
+      "title": {
+        "content": "$1"
+      }
+    }
   }
 }

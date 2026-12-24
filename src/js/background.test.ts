@@ -4,6 +4,7 @@
  * service workerとして動くコードだが、chrome拡張のAPI以外はブラウザと同じ
  * 実行環境を前提にしているため、他のテストと同様にjsdomで検証する
  */
+import { model } from './types/interface';
 
 describe('background action.onClicked', (): void => {
   const tabsPageUrl = 'chrome-extension://abc/tabs.html';
@@ -16,8 +17,52 @@ describe('background action.onClicked', (): void => {
   const update = jest.fn();
   const move = jest.fn();
   const remove = jest.fn();
-  const setBlock = jest.fn();
-  const setTabLength = jest.fn();
+  let syncData: { [key: string]: string };
+  let localData: { [key: string]: string };
+  let syncSet: jest.Mock;
+  // 読み込み直すたびに差し替わるため、読み込んだbackgroundと同じものを使う
+  let chromeService: typeof import('./chromeService').chromeService;
+
+  /**
+   * 実物のstorage.syncと同じく、上限を超える分が1件でもあれば何も書かずに
+   * 失敗する。大きさはキーの長さと、値をJSONにしたバイト数の合計で数える
+   * @param {{[key: string]: string}} items 書き込む内容
+   * @return {Promise<void>}
+   */
+  const setWithQuota = (items: { [key: string]: string }): Promise<void> => {
+    const bytes = ([key, value]: [string, string]): number =>
+      key.length + Buffer.byteLength(JSON.stringify(value));
+    if (Object.entries(items).some((item) => bytes(item) > 8192)) {
+      return Promise.reject(new Error('kQuotaBytesPerItem quota exceeded'));
+    }
+    const next = { ...syncData, ...items };
+    const total = Object.entries(next).reduce((sum, i) => sum + bytes(i), 0);
+    if (total > 102400) {
+      return Promise.reject(new Error('kQuotaBytes quota exceeded'));
+    }
+    syncData = next;
+    return Promise.resolve();
+  };
+
+  // 保存されているブロックを、indexの順に読み戻す
+  const savedBlocks = async (): Promise<model.Block[]> =>
+    ((await chromeService.storage.getAllBlock()) as model.Block[]).toSorted(
+      (a, b) => a.indexNum - b.indexNum,
+    );
+
+  // 圧縮しても縮まない、毎回同じ内容の文字列。ブロックを上限まで膨らませる
+  const noise = (seed: number, length: number): string => {
+    let state = seed + 1;
+    return Array.from({ length }, () => {
+      state = (state * 48271) % 2147483647;
+      return (state % 36).toString(36);
+    }).join('');
+  };
+
+  const largeTabs = (count: number): chrome.tabs.Tab[] =>
+    Array.from({ length: count }, (_, i) =>
+      tab(i + 1, `https://example.com/${i}/${noise(i, 400)}`),
+    );
 
   /**
    * 開かれているタブを1件作る
@@ -53,8 +98,26 @@ describe('background action.onClicked', (): void => {
             clickAction = listener;
           },
         },
+        setBadgeText: jest.fn(),
+        setBadgeBackgroundColor: jest.fn(),
       },
-      i18n: { getMessage: (key: string): string => key },
+      storage: {
+        sync: {
+          QUOTA_BYTES_PER_ITEM: 8192,
+          get: () => Promise.resolve({ ...syncData }),
+          set: syncSet,
+        },
+        local: {
+          set: (items: { [key: string]: string }): Promise<void> => {
+            Object.assign(localData, items);
+            return Promise.resolve();
+          },
+        },
+      },
+      i18n: {
+        getMessage: (key: string, args: string[] = []): string =>
+          [key, ...args].join(' '),
+      },
       tabs: {
         // 実物のqueryのurl条件はコミット済みのURLにしか当たらないため、
         // 読み込み中のタブはurlを指定した問い合わせでは返らない
@@ -74,20 +137,7 @@ describe('background action.onClicked', (): void => {
       },
       windows: { update: jest.fn() },
     };
-    const { chromeService } = await import('./chromeService');
-    jest.spyOn(chromeService.storage, 'getNextBlockIndex').mockResolvedValue(3);
-    jest
-      .spyOn(chromeService.storage, 'setBlock')
-      .mockImplementation((block) => {
-        setBlock(block);
-        return Promise.resolve();
-      });
-    jest
-      .spyOn(chromeService.storage, 'setTabLength')
-      .mockImplementation((value) => {
-        setTabLength(value);
-        return Promise.resolve();
-      });
+    ({ chromeService } = await import('./chromeService'));
     await import('./background');
   };
 
@@ -97,8 +147,10 @@ describe('background action.onClicked', (): void => {
     update.mockClear();
     move.mockClear();
     remove.mockClear();
-    setBlock.mockClear();
-    setTabLength.mockClear();
+    // indexが3から始まるよう、保存済みのブロックがある状態にする
+    syncData = { t_len: '3' };
+    localData = {};
+    syncSet = jest.fn(setWithQuota);
   });
 
   /**
@@ -107,10 +159,17 @@ describe('background action.onClicked', (): void => {
    */
   const click = async (): Promise<void> => {
     clickAction({ windowId: CURRENT_WINDOW_ID } as chrome.tabs.Tab);
-    // onClickedのリスナーはPromiseを返さないため、マイクロタスクを消化して待つ
-    for (let i = 0; i < 20; i++) {
-      await Promise.resolve();
+    // onClickedのリスナーはPromiseを返さない。成功ならtabsページを前に出し、
+    // 失敗ならエラーを記録するので、どちらかまで待つ
+    const done = (): boolean =>
+      create.mock.calls.length + update.mock.calls.length > 0 ||
+      localData['error'] != null;
+    for (let i = 0; i < 1000 && !done(); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
     }
+    expect(done()).toBe(true);
+    // 続くタブの終了まで進める
+    await new Promise((resolve) => setTimeout(resolve, 20));
   };
 
   test('現在のウィンドウの全タブを保存して閉じ、tabsページを開く', async (): Promise<void> => {
@@ -122,7 +181,7 @@ describe('background action.onClicked', (): void => {
 
     await click();
 
-    expect(setBlock).toHaveBeenCalledWith(
+    expect(await savedBlocks()).toEqual([
       expect.objectContaining({
         indexNum: 3,
         tabs: [
@@ -130,8 +189,10 @@ describe('background action.onClicked', (): void => {
           expect.objectContaining({ url: 'https://example.com/b' }),
         ],
       }),
-    );
-    expect(setTabLength).toHaveBeenCalledWith(4);
+    ]);
+    expect(syncData['t_len']).toBe('4');
+    // 1つに収まったときは、分割のお知らせを出さない
+    expect(localData['notice']).toBeUndefined();
     // クリックしたウィンドウのタブはこれから全部閉じる。tabsページを
     // 別のウィンドウに開くと、このウィンドウが空になって消える
     expect(create).toHaveBeenCalledWith({
@@ -150,11 +211,11 @@ describe('background action.onClicked', (): void => {
 
     await click();
 
-    expect(setBlock).toHaveBeenCalledWith(
+    expect(await savedBlocks()).toEqual([
       expect.objectContaining({
         tabs: [expect.objectContaining({ url: 'https://example.com/a' })],
       }),
-    );
+    ]);
     expect(create).not.toHaveBeenCalled();
     expect(update).toHaveBeenCalledWith(9, { active: true });
     // tabsページ自身は閉じない
@@ -174,14 +235,14 @@ describe('background action.onClicked', (): void => {
     await click();
 
     // 現在のウィンドウのタブだけを保存する
-    expect(setBlock).toHaveBeenCalledWith(
+    expect(await savedBlocks()).toEqual([
       expect.objectContaining({
         tabs: [
           expect.objectContaining({ url: 'https://example.com/a' }),
           expect.objectContaining({ url: 'https://example.com/b' }),
         ],
       }),
-    );
+    ]);
     // 2枚目を開かず、既存のtabsページを引き取る
     expect(create).not.toHaveBeenCalled();
     expect(move).toHaveBeenCalledWith(9, {
@@ -208,11 +269,11 @@ describe('background action.onClicked', (): void => {
 
     await click();
 
-    expect(setBlock).toHaveBeenCalledWith(
+    expect(await savedBlocks()).toEqual([
       expect.objectContaining({
         tabs: [expect.objectContaining({ url: 'https://example.com/a' })],
       }),
-    );
+    ]);
     // 既存として見つけられずに2枚目を開くと、一覧が複数枚になる
     expect(create).not.toHaveBeenCalled();
     expect(update).toHaveBeenCalledWith(9, { active: true });
@@ -226,10 +287,128 @@ describe('background action.onClicked', (): void => {
 
     await click();
 
-    expect(setBlock).not.toHaveBeenCalled();
-    expect(setTabLength).not.toHaveBeenCalled();
+    expect(syncSet).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
     expect(update).toHaveBeenCalledWith(9, { active: true });
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  // ここから分割保存(#263)
+  test('1ブロックに収まらないタブは順番を保って分割し、お知らせを出す', async (): Promise<void> => {
+    openedTabs = largeTabs(40);
+    await loadBackground();
+
+    await click();
+
+    const blocks = await savedBlocks();
+    expect(blocks.length).toBeGreaterThan(1);
+    expect(blocks.flatMap((block) => block.tabs.map((t) => t.url))).toEqual(
+      openedTabs.map((t) => t.url),
+    );
+    expect(blocks.map((block) => block.indexNum)).toEqual(
+      blocks.map((_, i) => 3 + i),
+    );
+    expect(syncData['t_len']).toBe(String(3 + blocks.length));
+    expect(localData['notice']).toBe(
+      `content_msg_block_split ${blocks.length}`,
+    );
+    expect(localData['error']).toBeUndefined();
+    expect(remove).toHaveBeenCalledTimes(40);
+  });
+
+  test('お知らせを書けなくても、保存できたタブは閉じる', async (): Promise<void> => {
+    const consoleErrorSpy = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    openedTabs = largeTabs(40);
+    await loadBackground();
+    jest
+      .spyOn(chromeService.notice, 'set')
+      .mockRejectedValue(new Error('local storage failed'));
+
+    try {
+      await click();
+
+      expect(remove).toHaveBeenCalledTimes(40);
+      expect(localData['error']).toBeUndefined();
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  describe('保存できなかったとき', (): void => {
+    let consoleErrorSpy: jest.SpyInstance;
+
+    beforeEach((): void => {
+      consoleErrorSpy = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => undefined);
+    });
+
+    afterEach((): void => {
+      consoleErrorSpy.mockRestore();
+    });
+
+    // 保存できていないタブを閉じると、どこにも残らず失われる
+    test('全体の上限を超えるなら、何も書かずタブも閉じない', async (): Promise<void> => {
+      // 分割した各ブロックは収まるが、全体では上限を超える状態にする
+      for (let i = 10; i < 22; i++) {
+        syncData[`td_${i}`] = 'x'.repeat(8000);
+      }
+      openedTabs = largeTabs(40);
+      const before = { ...syncData };
+      await loadBackground();
+
+      await click();
+
+      expect(syncData).toEqual(before);
+      expect(remove).not.toHaveBeenCalled();
+      expect(localData['error']).toContain('kQuotaBytes');
+      expect(localData['notice']).toBeUndefined();
+    });
+
+    // 実物のsetは一部だけ書いて失敗することはないが、その前提が崩れても
+    // タブを失わないことを確かめる
+    test('一部のブロックだけ書けて失敗したら、タブを1つも閉じない', async (): Promise<void> => {
+      openedTabs = largeTabs(40);
+      syncSet.mockImplementationOnce((items: { [key: string]: string }) => {
+        syncData['td_3'] = items['td_3']!;
+        return Promise.reject(new Error('write failed'));
+      });
+      await loadBackground();
+
+      await click();
+
+      expect(remove).not.toHaveBeenCalled();
+      expect(localData['error']).toBe('write failed');
+      expect(localData['notice']).toBeUndefined();
+
+      // もう一度保存しても、書けていたブロックは上書きしない
+      const written = syncData['td_3'];
+      delete localData['error'];
+      await click();
+
+      expect(syncData['td_3']).toBe(written);
+      expect(
+        (await savedBlocks())
+          .filter((block) => block.indexNum > 3)
+          .flatMap((block) => block.tabs.map((t) => t.url)),
+      ).toEqual(openedTabs.map((t) => t.url));
+      expect(remove).toHaveBeenCalledTimes(40);
+    });
+
+    test('1つで上限を超えるタブがあれば、何も書かず原因のタブを伝える', async (): Promise<void> => {
+      openedTabs = [
+        tab(1, 'https://example.com/a'),
+        { ...tab(2, `https://example.com/${noise(1, 12000)}`), title: 'huge' },
+      ];
+      await loadBackground();
+
+      await click();
+
+      expect(syncSet).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+      expect(localData['error']).toBe('content_msg_tab_too_large huge');
+    });
   });
 });

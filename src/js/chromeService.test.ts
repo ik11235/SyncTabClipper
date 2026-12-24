@@ -6,6 +6,7 @@
  */
 import { chromeService } from './chromeService';
 import { blockService } from './blockService';
+import { model } from './types/interface';
 
 describe('chromeService.errorLog', (): void => {
   let localData: { [key: string]: string };
@@ -514,6 +515,91 @@ describe('chromeService.storage.getNextBlockIndex', (): void => {
     syncData['td_2'] = 'dummy';
 
     expect(await chromeService.storage.getNextBlockIndex()).toBe(3);
+  });
+});
+
+// 上限の数え方は実物のChromeで測った値に合わせている(#263)。
+// 少なく見積もると、分割したつもりのブロックが書き込めない
+describe('chromeService.storage.fitsInItem', (): void => {
+  // いちばん長いキー(td_9007199254740991)と、値を囲む引用符の分
+  const OVERHEAD = 19 + 2;
+
+  beforeEach((): void => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (global as any).chrome = {
+      storage: { sync: { QUOTA_BYTES_PER_ITEM: 100 } },
+    };
+  });
+
+  test.each([
+    ['英数字', 'a', 1],
+    ['引用符', '"', 2],
+    ['日本語', 'あ', 3],
+    ['小なり記号', '<', 6],
+    ['U+2028', '\u2028', 6],
+  ])(
+    '%sをChromeと同じバイト数で数える',
+    (_name: string, char: string, bytes: number): void => {
+      const room = 100 - OVERHEAD - bytes;
+
+      expect(chromeService.storage.fitsInItem('a'.repeat(room) + char)).toBe(
+        true,
+      );
+      expect(
+        chromeService.storage.fitsInItem('a'.repeat(room + 1) + char),
+      ).toBe(false);
+    },
+  );
+});
+
+describe('chromeService.storage.addBlocks', (): void => {
+  const blockOf = (url: string): model.NewBlock => ({
+    createdAt: new Date(1609556645678),
+    tabs: [{ url, title: url }],
+  });
+  let syncData: { [key: string]: string };
+  const set = jest.fn();
+
+  beforeEach((): void => {
+    syncData = {};
+    set.mockReset();
+    set.mockImplementation((items: { [key: string]: string }) => {
+      Object.assign(syncData, items);
+      return Promise.resolve();
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (global as any).chrome = {
+      runtime: { getManifest: () => ({ version: '9.9.9' }) },
+      storage: { sync: { get: () => Promise.resolve({ ...syncData }), set } },
+    };
+  });
+
+  // 分けて書くと、途中で失敗したときに一部だけ残る
+  test('全ブロックとt_lenを1回のsetで書く', async (): Promise<void> => {
+    syncData = { td_4: 'dummy' };
+
+    await chromeService.storage.addBlocks([blockOf('a'), blockOf('b')]);
+
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(Object.keys(syncData).toSorted()).toEqual([
+      't_len',
+      'td_4',
+      'td_5',
+      'td_6',
+    ]);
+    expect(syncData['t_len']).toBe('7');
+    expect(syncData['td_4']).toBe('dummy');
+  });
+
+  // 先頭のindexから連番で振ると、空き番号の隣にある既存のブロックを上書きする
+  test('indexを進められないときも既存のブロックを上書きしない', async (): Promise<void> => {
+    syncData = { td_9007199254740991: 'dummy', td_1: 'dummy' };
+
+    await chromeService.storage.addBlocks([blockOf('a'), blockOf('b')]);
+
+    expect(syncData['td_1']).toBe('dummy');
+    expect(syncData['td_0']).toContain('"url":"a"');
+    expect(syncData['td_2']).toContain('"url":"b"');
   });
 });
 

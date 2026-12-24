@@ -18,7 +18,6 @@ function handleError(error: unknown): void {
  * @return {Promise<void>}
  */
 async function saveWindowTabs(windowId: number): Promise<void> {
-  const nextIndex = await chromeService.storage.getNextBlockIndex();
   // tabsページ自身は保存も終了もしない。保存対象に含めると一覧の中に
   // 一覧ページへのリンクが並んでしまい、終了対象に含めると
   // 切り替えた直後のtabsページを閉じてしまう。
@@ -34,9 +33,20 @@ async function saveWindowTabs(windowId: number): Promise<void> {
   // 空のブロックを書くとindexだけ進んで無駄な欠番が増えるため、
   // tabsページへの切り替えだけを行う
   if (currentTabs.length > 0) {
-    const block = blockService.createBlock(currentTabs, new Date(), nextIndex);
-    await chromeService.storage.setBlock(block);
-    await chromeService.storage.setTabLength(nextIndex + 1);
+    const blocks = await blockService.createBlocks(currentTabs, new Date());
+    // 書き込めなければここで例外になり、下のタブを閉じる処理まで進まない
+    await chromeService.storage.addBlocks(blocks);
+    if (blocks.length > 1) {
+      // 勝手に分かれたように見えないよう、これから開くtabsページで伝える。
+      // 保存は済んでいるので、伝えられなくても続ける
+      await chromeService.notice
+        .set(
+          chrome.i18n.getMessage('content_msg_block_split', [
+            String(blocks.length),
+          ]),
+        )
+        .catch(console.error);
+    }
   }
   // このウィンドウのタブはこれから閉じる。別ウィンドウのtabsページを
   // フォーカスするだけで済ませると、最後のタブまで閉じてウィンドウごと消える

@@ -35,8 +35,19 @@ afterEach(() => {
   versionSpy.mockReset();
 });
 
+// storage.syncの1件あたりの上限と、文言の取得を差し替える
+const mockItemQuota = (bytes: number): void => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  (global as any).chrome = {
+    i18n: { getMessage: (key: string): string => key },
+    storage: { sync: { QUOTA_BYTES_PER_ITEM: bytes } },
+  };
+};
+
 describe('blockService', (): void => {
-  test('createBlock 正常系', (): void => {
+  test('createBlocks 1つに収まるタブは1ブロックになる', async (): Promise<void> => {
+    compressSpy.mockImplementation(actualCompress);
+    mockItemQuota(8192);
     const tabs: chrome.tabs.Tab[] = [
       {
         index: 0,
@@ -72,21 +83,108 @@ describe('blockService', (): void => {
       },
     ];
     const createdAt = new Date(`2021-01-02T03:04:05.678Z`);
-    const res = blockService.createBlock(tabs, createdAt, 1);
-    expect(res).toEqual({
-      indexNum: 1,
-      createdAt: new Date(`2021-01-02T03:04:05.678Z`),
-      tabs: [
-        {
-          title: 'title-00',
-          url: 'https://exapmle.com/test01',
-        },
-        {
-          title: 'title-02',
-          url: 'https://exapmle.com/test002',
-        },
-      ],
-    });
+    const res = await blockService.createBlocks(tabs, createdAt);
+    expect(res).toEqual([
+      {
+        createdAt: new Date(`2021-01-02T03:04:05.678Z`),
+        tabs: [
+          {
+            title: 'title-00',
+            url: 'https://exapmle.com/test01',
+          },
+          {
+            title: 'title-02',
+            url: 'https://exapmle.com/test002',
+          },
+        ],
+      },
+    ]);
+  });
+
+  // 分けすぎると、全体の上限を早く使い切る
+  test('createBlocks 余裕を残して入るだけ詰める', async (): Promise<void> => {
+    compressSpy.mockImplementation(actualCompress);
+    mockItemQuota(1200);
+    const tabs = Array.from({ length: 200 }, (_, i) => ({
+      url: `https://example.com/${(i * 7919) % 1000}`,
+      title: `「<ページ>」"${i}"`,
+    }));
+    const createdAt = new Date(1609556645678);
+    const fits = async (block: model.NewBlock): Promise<boolean> =>
+      chromeService.storage.fitsInItem(await blockService.deflateBlock(block));
+
+    const blocks = await blockService.createBlocks(
+      tabs as chrome.tabs.Tab[],
+      createdAt,
+    );
+
+    expect(blocks.length).toBeGreaterThan(1);
+    expect(blocks.flatMap((block) => block.tabs)).toEqual(tabs);
+    // 余裕(768)を除いた分に、入らなくなるまで詰めている
+    mockItemQuota(1200 - 768);
+    for (const [i, block] of blocks.entries()) {
+      expect(block.createdAt).toBe(createdAt);
+      expect(await fits(block)).toBe(true);
+      const next = blocks[i + 1]?.tabs[0];
+      if (next != null) {
+        expect(await fits({ ...block, tabs: [...block.tabs, next] })).toBe(
+          false,
+        );
+      }
+    }
+  });
+
+  // 上限いっぱいまで詰めると、分割したブロックだけ名前やロックを付けられない
+  test('createBlocks 分割したブロックにも、あとから名前やロックを付けられる', async (): Promise<void> => {
+    compressSpy.mockImplementation(actualCompress);
+    mockItemQuota(8192);
+    // 圧縮の効きにくいURLで、上限の近くまで詰まるようにする
+    let state = 1;
+    const noise = (): string => {
+      state = (state * 48271) % 2147483647;
+      return state.toString(36);
+    };
+    const tabs = Array.from({ length: 200 }, () => ({
+      url: `https://example.com/${Array.from({ length: 15 }, noise).join('')}`,
+      title: 'title',
+    }));
+
+    const blocks = await blockService.createBlocks(
+      tabs as chrome.tabs.Tab[],
+      new Date(1609556645678),
+    );
+
+    expect(blocks.length).toBeGreaterThan(1);
+    // 名前の上限は100文字。圧縮が効かないよう、すべて違う漢字にする
+    const title = Array.from({ length: 100 }, (_, i) =>
+      String.fromCharCode(0x4e00 + ((i * 7919) % 20000)),
+    ).join('');
+    for (const block of blocks) {
+      const decorated = { ...block, title, locked: true, starred: true };
+      expect(
+        chromeService.storage.fitsInItem(
+          await blockService.deflateBlock(decorated),
+        ),
+      ).toBe(true);
+    }
+  });
+
+  // 余裕を残すのは分割するときだけ。これまで1つで保存できた量を分けない
+  test('createBlocks 余裕がなくても1つに収まるなら分割しない', async (): Promise<void> => {
+    compressSpy.mockImplementation(actualCompress);
+    const tabs = Array.from({ length: 5 }, (_, i) => ({
+      url: `https://example.com/${i}`,
+      title: `title-${i}`,
+    }));
+    const createdAt = new Date(1609556645678);
+    mockItemQuota(300);
+
+    const blocks = await blockService.createBlocks(
+      tabs as chrome.tabs.Tab[],
+      createdAt,
+    );
+
+    expect(blocks).toEqual([{ createdAt, tabs }]);
   });
 
   test('blockToJson 正常系', (): void => {

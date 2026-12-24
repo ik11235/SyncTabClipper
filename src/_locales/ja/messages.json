@@ -225,5 +225,21 @@
         "content": "$3"
       }
     }
+  },
+  "content_msg_block_split": {
+    "message": "タブが1つのブロックに収まらなかったため、$count$個のブロックに分けて保存しました。",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "content_msg_tab_too_large": {
+    "message": "「$title$」は大きすぎて保存できないため、どのタブも保存しませんでした。開いていたタブは閉じていません。このタブを閉じてから、もう一度保存してください。",
+    "placeholders": {
+      "title": {
+        "content": "$1"
+      }
+    }
   }
 }
