@@ -1262,6 +1262,21 @@ describe('App', (): void => {
     }
   });
 
+  // spanだとキーボードのタブ順に入らず、支援技術からもボタンとして扱われない
+  test('壊れたブロックの削除導線はボタンとして出す', async (): Promise<void> => {
+    getAllBlockSpy.mockResolvedValue([
+      { indexNum: 0, broken: true, unsupported: false },
+    ]);
+
+    await mount();
+
+    const button = container.querySelector('.broken_block_delete')!;
+    expect(button.tagName).toBe('BUTTON');
+    expect(button.getAttribute('type')).toBe('button');
+    // アイコンだけにせず、何が起きるボタンかを文字で伝える
+    expect(button.textContent).toBe('content_msg_broken_block_delete');
+  });
+
   // 壊れたブロックの削除には確認を挟まない（実データが読めないため）
   test('壊れたブロックの削除には確認を求めない', async (): Promise<void> => {
     getAllBlockSpy.mockResolvedValue([
