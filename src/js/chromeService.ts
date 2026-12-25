@@ -6,6 +6,7 @@ export namespace chromeService {
     const tabLengthKey: string = 't_len';
     const tabKey = (index: number): string => `td_${index}`;
     const tabKeyPattern = /^td_(\d+)$/;
+    const blockIndexLockName: string = 'block-index';
 
     /**
      * storage.syncのキーがブロック一覧の内容に関わるものかを返す。
@@ -156,6 +157,22 @@ export namespace chromeService {
     }
 
     /**
+     * 採番から書き込みまでを、ほかの新しいブロックの保存と重ねずに行う。
+     * 重なると両方が同じindexを取り、後の書き込みが先のブロックを上書きする。
+     * アイコンからの保存はservice worker、インポートはtabsページで動くので、
+     * 両方にまたがって効くWeb Locksを使う。処理が失敗したときも、
+     * 途中でページが閉じられたときも、ロックはブラウザが解放する。
+     * 処理の中からaddBlocksやこの関数を呼ぶと、自分を待って止まる
+     * @param {function(): Promise<T>} job 採番して書き込む処理
+     * @return {Promise<T>} 処理の結果
+     */
+    export async function withBlockIndexLock<T>(
+      job: () => Promise<T>,
+    ): Promise<T> {
+      return navigator.locks.request(blockIndexLockName, job);
+    }
+
+    /**
      * 新しいブロックを保存する。
      * 全ブロックとt_lenを1回のsetにまとめる。Chromeはsetの中に上限を
      * 超える分が1件でもあると何も書かないため、一部だけ保存された状態に
@@ -166,16 +183,17 @@ export namespace chromeService {
      */
     export async function addBlocks(blocks: model.NewBlock[]): Promise<void> {
       const data = await Promise.all(blocks.map(blockService.deflateBlock));
-      // 採番から書き込みまでの間に他の保存が入ると同じindexを使ってしまう。
-      // 時間のかかる圧縮を済ませてから採番し、その間を短くする
-      const indexes = await getNextBlockIndexes(blocks.length);
-      const items: { [key: string]: string } = {
-        [tabLengthKey]: String(Math.max(...indexes) + 1),
-      };
-      indexes.forEach((indexNum, i) => {
-        items[tabKey(indexNum)] = data[i]!;
+      // ほかの保存を待たせないよう、時間のかかる圧縮はロックの前に済ませる
+      return withBlockIndexLock(async () => {
+        const indexes = await getNextBlockIndexes(blocks.length);
+        const items: { [key: string]: string } = {
+          [tabLengthKey]: String(Math.max(...indexes) + 1),
+        };
+        indexes.forEach((indexNum, i) => {
+          items[tabKey(indexNum)] = data[i]!;
+        });
+        return chrome.storage.sync.set(items);
       });
-      return chrome.storage.sync.set(items);
     }
 
     export async function setBlock(block: model.Block): Promise<void> {

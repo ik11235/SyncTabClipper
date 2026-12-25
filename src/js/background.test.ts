@@ -374,6 +374,124 @@ describe('background action.onClicked', (): void => {
     });
   });
 
+  test('同じウィンドウで続けて押しても、タブは1回だけ保存する', async (): Promise<void> => {
+    openedTabs = [tab(1, 'https://example.com/a')];
+    remove.mockImplementationOnce((id: number): Promise<void> => {
+      openedTabs = openedTabs.filter((t) => t.id !== id);
+      return Promise.resolve();
+    });
+    await loadBackground();
+
+    await click([CURRENT_WINDOW_ID, CURRENT_WINDOW_ID]);
+
+    expect(await savedBlocks()).toHaveLength(1);
+  });
+
+  describe('tabsページのインポートと重なったとき', (): void => {
+    const importJson = JSON.stringify({
+      v: 2,
+      blocks: ['x', 'y'].map((name) => ({
+        created_at: 1700000000000,
+        tabs: [{ url: `https://example.com/${name}`, title: name }],
+      })),
+    });
+    const savedUrls = async (): Promise<string[]> =>
+      (await savedBlocks()).flatMap((block) => block.tabs.map((t) => t.url));
+    const importBlocks = async (json = importJson): Promise<unknown> =>
+      (await import('./blockService')).blockService.importAllDataJson(json);
+
+    beforeEach((): void => {
+      openedTabs = [tab(1, 'https://example.com/a')];
+    });
+
+    // 並行すると両方が同じindexを取る。元のタブは閉じるので、
+    // 上書きされた側のタブがどこにも残らない
+    test.each([
+      ['インポート', ['x', 'y', 'a']],
+      ['アイコン', ['a', 'x', 'y']],
+    ])(
+      '%sが先でも、両方のタブを保存する',
+      async (first, names): Promise<void> => {
+        await loadBackground();
+        // 採番の読み込みに時間がかかる状態にする
+        const get = jest
+          .spyOn(chrome.storage.sync, 'get')
+          .mockImplementation((): Promise<{ [key: string]: string }> => {
+            const snapshot = { ...syncData };
+            return new Promise((resolve) =>
+              setTimeout(() => resolve(snapshot), 50),
+            );
+          });
+        const jobs = [importBlocks, click];
+        if (first === 'アイコン') {
+          jobs.reverse();
+        }
+
+        const running = jobs[0]!();
+        // 先の保存が採番に入ってから、もう一方を始める
+        while (get.mock.calls.length === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 1));
+        }
+        await Promise.all([running, jobs[1]!()]);
+
+        // indexの順に並ぶので、先に始めたほうが前に来る
+        expect(await savedUrls()).toEqual(
+          names.map((name) => `https://example.com/${name}`),
+        );
+        expect(remove.mock.calls.map((call) => call[0])).toEqual([1]);
+      },
+    );
+
+    // 順番を譲らないまま終わると、次の保存が始まらなくなる
+    test.each([
+      ['読めないJSON', '{'],
+      ['書き込みの失敗', importJson],
+    ])(
+      'インポートが%sで失敗しても、次の保存は進む',
+      async (reason, json): Promise<void> => {
+        const consoleErrorSpy = jest
+          .spyOn(console, 'error')
+          .mockImplementation(() => undefined);
+        await loadBackground();
+
+        try {
+          if (reason === '書き込みの失敗') {
+            syncSet
+              .mockRejectedValueOnce(new Error('write failed'))
+              .mockRejectedValueOnce(new Error('write failed'));
+          }
+          await importBlocks(json).catch(() => undefined);
+          await click();
+
+          expect(await savedUrls()).toEqual(['https://example.com/a']);
+        } finally {
+          consoleErrorSpy.mockRestore();
+        }
+      },
+    );
+
+    test('アイコンの保存が失敗しても、次のインポートは進む', async (): Promise<void> => {
+      const consoleErrorSpy = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => undefined);
+      await loadBackground();
+
+      try {
+        syncSet.mockRejectedValueOnce(new Error('write failed'));
+        await click();
+        await importBlocks();
+
+        expect(await savedUrls()).toEqual([
+          'https://example.com/x',
+          'https://example.com/y',
+        ]);
+        expect(remove).not.toHaveBeenCalled();
+      } finally {
+        consoleErrorSpy.mockRestore();
+      }
+    });
+  });
+
   // ここから分割保存(#263)
   test('1ブロックに収まらないタブは順番を保って分割し、お知らせを出す', async (): Promise<void> => {
     openedTabs = largeTabs(40);
