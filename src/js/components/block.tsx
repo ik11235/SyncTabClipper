@@ -519,83 +519,79 @@ const Block: React.FC<BlockProps> = React.memo((props) => {
         </div>
       ) : null}
       <div className="uk-card-header block-card-header" inert={editing}>
-        {/* カード全体に効く操作の並び。1つの要素にまとめ、広い幅での右上への
-            絶対配置と、狭い幅での1行をCSSだけで切り替える */}
-        <div className="block-card-actions">
-          {/* お気に入りの切り替えはロックと並べてカードの右上に置く。
-              どちらもカード全体に効く操作で、粒度が揃っているため。
-              ロックと違いロック中でも押せる（並び順と装飾しか変えない）。
-              状態はロックと同じ理由でaria-pressedではなく名前で伝える */}
-          <button
-            type="button"
-            ref={star.buttonRef}
-            className="uk-link block-star-toggle"
-            data-starred={starred}
-            data-uk-icon="icon: star; ratio: 0.9"
-            title={chrome.i18n.getMessage(
-              starred ? 'content_msg_unstar_block' : 'content_msg_star_block',
-            )}
-            aria-label={chrome.i18n.getMessage(
-              starred ? 'content_msg_unstar_block' : 'content_msg_star_block',
-            )}
-            // ロックボタンと同じ理由。ブロックごとの書き戻しが打ち消し合う
-            disabled={tabsWriting || titleEditing}
-            onClick={star.toggle}
-          />
-          {/* ロックの切り替えはカードの右上に置く。名前の編集や個々のタブの
-              操作より上位の、カード全体に効く操作であるため。
-              アイコンだけでは何のボタンか分からないのでtitleで補い、
-              支援技術にも同じ文言をaria-labelで渡す。
-              状態はaria-pressedではなく名前（「ロックする」「解除する」）で
-              伝える。両方を使うと「解除する」と「押されている」が重なって、
-              解除済みなのかロック中なのか読み手に区別できなくなるうえ、
-              見えているツールチップと名前が食い違って音声操作の的も外れる */}
-          <button
-            type="button"
-            ref={lock.buttonRef}
-            className="uk-link block-lock-toggle"
-            data-locked={locked}
-            data-uk-icon={`icon: ${locked ? 'lock' : 'unlock'}; ratio: 0.9`}
-            title={chrome.i18n.getMessage(
-              locked ? 'content_msg_unlock_block' : 'content_msg_lock_block',
-            )}
-            aria-label={chrome.i18n.getMessage(
-              locked ? 'content_msg_unlock_block' : 'content_msg_lock_block',
-            )}
-            // 名前の編集中とタブの書き換え中は、ブロックごとの書き戻しが
-            // 打ち消し合うため切り替えさせない
-            disabled={tabsWriting || titleEditing}
-            onClick={lock.toggle}
-          />
-          {/* ブロックの削除はカード全体に効く操作なので、ロック・お気に入りと
-              同じ右上の行に置く。取り消せない操作なので右端に離し、
-              間にボタン1つ分の余白を空けて隣の操作と押し間違えないようにする。
-              見た目の位置だけでなく、JSXでもボタン群の最後に置く。
-              先頭に書くと、カードへTabで入って最初に止まるのが
-              いちばん右にある破壊的操作になり、見た目の並びと順序が逆転する。
-              ロック中に押せないのはリンクだったときと同じ。
-              disabledではなくaria-disabledにするのは、disabledだと
-              タブ順から外れて、ロックを解除したあとに戻る場所が失われるため
-              （タブの編集・削除リンクも同じ扱いにしている） */}
-          <button
-            type="button"
-            className="uk-link block-delete"
-            data-uk-icon="icon: trash; ratio: 0.9"
-            title={chrome.i18n.getMessage(
-              locked
-                ? 'content_msg_locked_action_disabled'
-                : 'content_msg_delete_block',
-            )}
-            aria-label={chrome.i18n.getMessage('content_msg_delete_block')}
-            aria-disabled={locked}
-            // 止める条件はリンクだったときの行のinertに揃える。
-            // ロック・お気に入りと違いtabsWritingでは止めない。
-            // リンクを開いている最中にブロックごと消せる導線は元からあり、
-            // 書き込みが打ち消し合わないことはApp側の直列化(#248)が担保する
-            disabled={titleEditing || lock.saving || star.saving}
-            onClick={locked ? undefined : deleteBlock}
-          />
-        </div>
+        {/* お気に入りの切り替えはロックと並べてカードの右上に置く。
+            どちらもカード全体に効く操作で、粒度が揃っているため。
+            ロックと違いロック中でも押せる（並び順と装飾しか変えない）。
+            状態はロックと同じ理由でaria-pressedではなく名前で伝える */}
+        <button
+          type="button"
+          ref={star.buttonRef}
+          className="uk-link block-star-toggle"
+          data-starred={starred}
+          data-uk-icon="icon: star; ratio: 0.9"
+          title={chrome.i18n.getMessage(
+            starred ? 'content_msg_unstar_block' : 'content_msg_star_block',
+          )}
+          aria-label={chrome.i18n.getMessage(
+            starred ? 'content_msg_unstar_block' : 'content_msg_star_block',
+          )}
+          // ロックボタンと同じ理由。ブロックごとの書き戻しが打ち消し合う
+          disabled={tabsWriting || titleEditing}
+          onClick={star.toggle}
+        />
+        {/* ロックの切り替えはカードの右上に置く。名前の編集や個々のタブの
+            操作より上位の、カード全体に効く操作であるため。
+            アイコンだけでは何のボタンか分からないのでtitleで補い、
+            支援技術にも同じ文言をaria-labelで渡す。
+            状態はaria-pressedではなく名前（「ロックする」「解除する」）で
+            伝える。両方を使うと「解除する」と「押されている」が重なって、
+            解除済みなのかロック中なのか読み手に区別できなくなるうえ、
+            見えているツールチップと名前が食い違って音声操作の的も外れる */}
+        <button
+          type="button"
+          ref={lock.buttonRef}
+          className="uk-link block-lock-toggle"
+          data-locked={locked}
+          data-uk-icon={`icon: ${locked ? 'lock' : 'unlock'}; ratio: 0.9`}
+          title={chrome.i18n.getMessage(
+            locked ? 'content_msg_unlock_block' : 'content_msg_lock_block',
+          )}
+          aria-label={chrome.i18n.getMessage(
+            locked ? 'content_msg_unlock_block' : 'content_msg_lock_block',
+          )}
+          // 名前の編集中とタブの書き換え中は、ブロックごとの書き戻しが
+          // 打ち消し合うため切り替えさせない
+          disabled={tabsWriting || titleEditing}
+          onClick={lock.toggle}
+        />
+        {/* ブロックの削除はカード全体に効く操作なので、ロック・お気に入りと
+            同じ右上の行に置く。取り消せない操作なので右端に離し、
+            間にボタン1つ分の余白を空けて隣の操作と押し間違えないようにする。
+            絶対配置で右端に出すが、JSXでもボタン群の最後に置く。
+            先頭に書くと、カードへTabで入って最初に止まるのが
+            いちばん右にある破壊的操作になり、見た目の並びと順序が逆転する。
+            ロック中に押せないのはリンクだったときと同じ。
+            disabledではなくaria-disabledにするのは、disabledだと
+            タブ順から外れて、ロックを解除したあとに戻る場所が失われるため
+            （タブの編集・削除リンクも同じ扱いにしている） */}
+        <button
+          type="button"
+          className="uk-link block-delete"
+          data-uk-icon="icon: trash; ratio: 0.9"
+          title={chrome.i18n.getMessage(
+            locked
+              ? 'content_msg_locked_action_disabled'
+              : 'content_msg_delete_block',
+          )}
+          aria-label={chrome.i18n.getMessage('content_msg_delete_block')}
+          aria-disabled={locked}
+          // 止める条件はリンクだったときの行のinertに揃える。
+          // ロック・お気に入りと違いtabsWritingでは止めない。
+          // リンクを開いている最中にブロックごと消せる導線は元からあり、
+          // 書き込みが打ち消し合わないことはApp側の直列化(#248)が担保する
+          disabled={titleEditing || lock.saving || star.saving}
+          onClick={locked ? undefined : deleteBlock}
+        />
         {titleEditing ? (
           <form
             className="block-title-form"

@@ -108,26 +108,12 @@
  *
  * ロックの切り替えはカード全体に効く操作なので、見出しや個々のタブの操作より
  * 上位にあることが分かるよう、カードヘッダの右上に置く。
- * 見出しの下へ回り込ませたくないため絶対配置にし、
- * 長い名前がボタンの下へ潜り込まないようヘッダに右余白を確保する。
- * お気に入りボタン (#196) がロックの左隣に並ぶため、右余白は2つ分を確保する。
- * 削除ボタン (#252) はさらに右端へ置き、間にボタン1つ分の空きを挟むため、
- * 右余白は4つ分を確保する。
- * この右余白は見出しに使える幅を削るので、狭い幅では絶対配置をやめる
- * （下のメディアクエリ）。
+ * 見出しの下へ回り込ませたくないため絶対配置にする。
+ * 見出しがUIkitの`* + h3`の上余白(40px)でボタンの行より下に来ることを前提に、
+ * ボタンを避ける右余白は取らず、左右ともUIkitの既定の余白に任せる (#266)。
  */
 .block-card-header {
   position: relative;
-  padding-right: 140px;
-}
-
-.block-card-actions {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 /*
@@ -135,11 +121,12 @@
  *
  * 取り消せない操作なので右端に置き、ロック・お気に入りとの間に
  * ボタン1つ分（32px）の空きを挟んで押し間違えを防ぐ。
- * 空きは並びの中の余白で作り、狭い幅の1行でも同じだけ離れるようにする。
  * 大きさと当たり判定はロック・お気に入りに揃える。
  */
 .block-delete {
-  margin-left: 32px;
+  position: absolute;
+  top: 12px;
+  right: 12px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -151,6 +138,10 @@
 }
 
 .block-lock-toggle {
+  position: absolute;
+  top: 12px;
+  /* 削除ボタン(12px)から、ボタン1つ分を空けた位置 */
+  right: 76px;
   /* アイコン(ratio 0.9で約18px)だけではクリックの的が小さいので、
      ブロックを守る操作として押しやすい大きさを確保する */
   display: inline-flex;
@@ -174,6 +165,9 @@
  * 切り替えボタンはロックと粒度の揃った操作なので、その左隣に同じ大きさで並べる。
  */
 .block-star-toggle {
+  position: absolute;
+  top: 12px;
+  right: 108px;
   /* ロックボタンと同じく、アイコンだけではクリックの的が小さい */
   display: inline-flex;
   align-items: center;
@@ -192,35 +186,10 @@
  * （アイコンが2つ横に並ぶようになり、ずれが目に付くようになった）。
  */
 @media (min-width: 1200px) {
-  .block-card-actions {
+  .block-delete,
+  .block-lock-toggle,
+  .block-star-toggle {
     top: 17px;
-  }
-}
-
-/*
- * 狭い幅・拡大時のカードヘッダ (#266)
- *
- * 一覧とサイドバーは幅で縦積みにならない構成なので、狭い幅では右余白が
- * そのまま見出しを潰す（画面幅640pxで、内容幅は78pxしか残らない）。
- * ボタンを見出しの上の1行に落とし、右余白をUIkitの既定（左と同じ30px）に戻す。
- * 区切りはUIkitの960pxに合わせる。640pxで切ると、700〜850px台で
- * 名前が折り返す状態が残る。
- */
-@media (max-width: 959px) {
-  .block-card-header {
-    padding-right: 30px;
-  }
-
-  .block-card-actions {
-    position: static;
-    /* 右端は広い幅と同じ12pxに揃える。30pxの余白の内側に置くと、
-       幅500pxでお気に入りボタンがカードの左へはみ出す */
-    margin: 0 -18px 8px 0;
-  }
-
-  /* UIkitの`* + h3`が付ける上余白(40px)。ボタンの行がある分を詰める */
-  .block-card-actions + .uk-card-title {
-    margin-top: 0;
   }
 }
 
