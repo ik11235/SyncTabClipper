@@ -131,6 +131,33 @@ describe('blockService', (): void => {
     ]);
   });
 
+  // 新しいタブと空白ページには残す内容がなく、残したいのは行き先のほう。
+  // 名前も移動前のページのものなので、行き先のURLに置き換える
+  test.each([
+    ['chrome://newtab/', 'https://example.com/loading'],
+    ['about:blank', 'https://example.com/loading'],
+    // 移動が済んだchrome://のページも保存しているので、行き先でも区別しない
+    ['chrome://newtab/', 'chrome://settings/'],
+  ])(
+    'createBlocks %sから%sへ移動中のタブは行き先のURLで保存する',
+    async (url, pendingUrl): Promise<void> => {
+      compressSpy.mockImplementation(actualCompress);
+      mockItemQuota(8192);
+      const tabs = [
+        { url, pendingUrl, title: 'New Tab' },
+        // 移動していなければ、これまでどおりそのまま保存する
+        { url, title: 'New Tab' },
+      ] as chrome.tabs.Tab[];
+
+      const [block] = await blockService.createBlocks(tabs, new Date(0));
+
+      expect(block!.tabs).toEqual([
+        { url: pendingUrl, title: pendingUrl },
+        { url, title: 'New Tab' },
+      ]);
+    },
+  );
+
   // 分けすぎると、全体の上限を早く使い切る
   test('createBlocks 余裕を残して入るだけ詰める', async (): Promise<void> => {
     compressSpy.mockImplementation(actualCompress);

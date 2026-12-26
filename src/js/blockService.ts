@@ -29,6 +29,14 @@ export namespace blockService {
   // 入力欄の上限の100文字がすべて違う漢字でも、増えるのは実測で680バイト程度
   const SPLIT_RESERVE_BYTES = 768;
 
+  // 残す内容のないページのURL。空文字列は、開いてから最初のページが
+  // まだ表示されていないタブ
+  const BLANK_PAGE_URLS: readonly string[] = [
+    '',
+    'about:blank',
+    'chrome://newtab/',
+  ];
+
   /**
    * 開いているタブから、保存するブロックを作る(#263)。
    * storage.syncには1件あたりの上限があるため、1ブロックに収まらなければ
@@ -59,16 +67,19 @@ export namespace blockService {
 
   /**
    * 開いているタブを、保存する形にする。
-   * 読み込みが始まったばかりのタブはurlもtitleも空で、行き先は
-   * pendingUrlにだけ入る。空のまま保存すると、元のタブは閉じるので
-   * 行き先が失われる。名前も空だと一覧で押せないため、URLで補う
+   * 移動中のタブの行き先はpendingUrlにだけ入る。まだ何も表示していない
+   * タブをそのまま保存すると、元のタブは閉じるので行き先が失われる。
+   * titleも移動前のもの(空か「新しいタブ」など)なので、URLで補う
    * @param {chrome.tabs.Tab} tab 開いているタブ
    * @return {model.Tab} 保存するタブ
    */
   function toBlockTab(tab: chrome.tabs.Tab): model.Tab {
-    // どちらも無ければ空文字列にする。urlのキーごと無くすと、名前が読める
-    // タブまで壊れたタブとして表示される
-    const url = tab.url || tab.pendingUrl || '';
+    // urlのキーごと無くすと、名前が読めるタブまで壊れたタブとして
+    // 表示されるため、分からないときは空文字列にする
+    const url = tab.url ?? '';
+    if (tab.pendingUrl && BLANK_PAGE_URLS.includes(url)) {
+      return { url: tab.pendingUrl, title: tab.pendingUrl };
+    }
     return { url: url, title: tab.title || url };
   }
 
