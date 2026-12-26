@@ -468,6 +468,12 @@ export namespace blockService {
   export async function importAllDataJson(
     jsonStr: string,
   ): Promise<ImportResult> {
+    return chromeService.storage.withBlockIndexLock(() =>
+      importIntoNewIndexes(jsonStr),
+    );
+  }
+
+  async function importIntoNewIndexes(jsonStr: string): Promise<ImportResult> {
     const nextIndex = await chromeService.storage.getNextBlockIndex();
 
     const json = JSON.parse(jsonStr);

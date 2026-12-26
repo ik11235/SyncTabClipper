@@ -21,6 +21,16 @@ for (const [name, impl] of Object.entries(polyfills)) {
   }
 }
 
+// jsdomにはWeb Locks APIもないため、Nodeの実装を使う
+if (
+  typeof globalThis.navigator !== 'undefined' &&
+  typeof globalThis.navigator.locks === 'undefined'
+) {
+  Object.defineProperty(globalThis.navigator, 'locks', {
+    value: require('node:worker_threads').locks,
+  });
+}
+
 // jsdomはメディアクエリを評価しないためmatchMediaも持たない。
 // どのクエリにも一致しない実装を入れる（本番のChromeにはネイティブ実装がある）。
 // 一致する状態を試すテストはspyOnで差し替える

@@ -61,9 +61,9 @@ let lastSave: Promise<void> = Promise.resolve();
 
 /**
  * ウィンドウの保存を順番待ちに入れる。
- * 2つのウィンドウの保存が並行すると、両方が同じindexを取って後の書き込みが
- * 先のブロックを上書きする。元のタブは両方とも閉じるため、片方のタブが
- * どこにも残らない
+ * 同じウィンドウで続けて押されたとき、前の保存がタブを閉じる前に次を始めると、
+ * 同じタブが2つのブロックに保存される。
+ * indexの重なりはwithBlockIndexLockが防ぐので、ここの役目ではない
  * @param {number} windowId アイコンを押したウィンドウのid
  */
 function enqueueSave(windowId: number): void {
