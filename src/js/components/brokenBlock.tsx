@@ -55,14 +55,17 @@ const BrokenBlock: React.FC<BrokenBlockProps> = (props) => {
               ? chrome.i18n.getMessage('content_msg_unreadable_block')
               : chrome.i18n.getMessage('content_msg_broken_block')}
         </h3>
-        <div className="uk-grid">
-          <div className="uk-width-auto">
-            <span className="broken_block_delete uk-link" onClick={deleteBlock}>
-              {chrome.i18n.getMessage('content_msg_broken_block_delete')}
-            </span>
-          </div>
-          <div className="uk-width-expand" />
-        </div>
+        {/* 通常のカードのようにアイコンだけを右上へ置かず、文の下に文字付きで
+            置く。このカードは見出しが説明文で、できる操作も削除しかないため、
+            読んだ流れのまま何が起きるボタンか分かるほうがよい。
+            色は全データ削除のボタンに揃え、破壊的操作だと分かるようにする */}
+        <button
+          type="button"
+          className="broken_block_delete uk-button uk-button-default uk-button-small uk-margin-small-top destructive-action"
+          onClick={deleteBlock}
+        >
+          {chrome.i18n.getMessage('content_msg_broken_block_delete')}
+        </button>
       </div>
     </div>
   );
