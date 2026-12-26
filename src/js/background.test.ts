@@ -154,16 +154,24 @@ describe('background action.onClicked', (): void => {
   });
 
   /**
-   * アイコンのクリックを再現し、非同期の処理が終わるまで待つ
+   * アイコンのクリックを再現し、非同期の処理が終わるまで待つ。
+   * 複数のウィンドウを渡すと、前の保存を待たずに続けて押す
+   * @param {number[]} windowIds アイコンを押すウィンドウのid
    * @return {Promise<void>}
    */
-  const click = async (): Promise<void> => {
-    clickAction({ windowId: CURRENT_WINDOW_ID } as chrome.tabs.Tab);
+  const click = async (
+    windowIds: number[] = [CURRENT_WINDOW_ID],
+  ): Promise<void> => {
+    for (const windowId of windowIds) {
+      clickAction({ windowId } as chrome.tabs.Tab);
+    }
     // onClickedのリスナーはPromiseを返さない。成功ならtabsページを前に出し、
-    // 失敗ならエラーを記録するので、どちらかまで待つ
+    // 失敗ならエラーを記録するので、押した回数だけどちらかが起きるまで待つ
     const done = (): boolean =>
-      create.mock.calls.length + update.mock.calls.length > 0 ||
-      localData['error'] != null;
+      create.mock.calls.length +
+        update.mock.calls.length +
+        (localData['error'] == null ? 0 : 1) >=
+      windowIds.length;
     for (let i = 0; i < 1000 && !done(); i++) {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
@@ -291,6 +299,79 @@ describe('background action.onClicked', (): void => {
     expect(create).not.toHaveBeenCalled();
     expect(update).toHaveBeenCalledWith(9, { active: true });
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  describe('2つのウィンドウで同時に押したとき', (): void => {
+    const OTHER_WINDOW_ID = 2;
+
+    beforeEach((): void => {
+      openedTabs = [
+        tab(1, 'https://example.com/a'),
+        tab(2, 'https://example.com/b', OTHER_WINDOW_ID),
+      ];
+    });
+
+    // 並行して保存すると両方が同じindexを取り、後の書き込みが先のブロックを
+    // 上書きする。元のタブは両方とも閉じるので、片方がどこにも残らない
+    test('両方のタブを別々のブロックに保存する', async (): Promise<void> => {
+      await loadBackground();
+      // 読み込みに時間がかかる状態にして、並行していれば必ず重なるようにする
+      jest
+        .spyOn(chrome.storage.sync, 'get')
+        .mockImplementation((): Promise<{ [key: string]: string }> => {
+          const snapshot = { ...syncData };
+          return new Promise((resolve) =>
+            setTimeout(() => resolve(snapshot), 50),
+          );
+        });
+
+      await click([CURRENT_WINDOW_ID, OTHER_WINDOW_ID]);
+
+      expect(
+        (await savedBlocks()).map((block) => [
+          block.indexNum,
+          block.tabs.map((t) => t.url),
+        ]),
+      ).toEqual([
+        [3, ['https://example.com/a']],
+        [4, ['https://example.com/b']],
+      ]);
+      expect(remove.mock.calls.map((call) => call[0])).toEqual([1, 2]);
+    });
+
+    test('先の保存が失敗しても、後の保存は進む', async (): Promise<void> => {
+      const consoleErrorSpy = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => undefined);
+      syncSet.mockRejectedValueOnce(new Error('write failed'));
+      await loadBackground();
+
+      try {
+        await click([CURRENT_WINDOW_ID, OTHER_WINDOW_ID]);
+
+        expect(localData['error']).toBe('write failed');
+        expect(
+          (await savedBlocks()).flatMap((block) =>
+            block.tabs.map((t) => t.url),
+          ),
+        ).toEqual(['https://example.com/b']);
+        // 保存できなかったウィンドウのタブは残す
+        expect(remove.mock.calls.map((call) => call[0])).toEqual([2]);
+      } finally {
+        consoleErrorSpy.mockRestore();
+      }
+    });
+
+    // 閉じる前に確認を出すページでは、タブの終了がいつ済むか分からない
+    test('先のウィンドウのタブが閉じ終わらなくても、後の保存は進む', async (): Promise<void> => {
+      remove.mockReturnValueOnce(new Promise<void>(() => undefined));
+      await loadBackground();
+
+      await click([CURRENT_WINDOW_ID, OTHER_WINDOW_ID]);
+
+      expect(await savedBlocks()).toHaveLength(2);
+      expect(remove.mock.calls.map((call) => call[0])).toEqual([1, 2]);
+    });
   });
 
   // ここから分割保存(#263)

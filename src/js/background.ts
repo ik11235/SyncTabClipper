@@ -51,7 +51,24 @@ async function saveWindowTabs(windowId: number): Promise<void> {
   // このウィンドウのタブはこれから閉じる。別ウィンドウのtabsページを
   // フォーカスするだけで済ませると、最後のタブまで閉じてウィンドウごと消える
   await chromeService.tab.createTabsPageTab(windowId);
-  await chromeService.tab.closeTabs(currentTabs);
+  // 閉じ終わるのは待たない。閉じる前に確認を出すページがあると、
+  // 答えるまで順番待ち(enqueueSave)の後ろの保存が始まらなくなる
+  chromeService.tab.closeTabs(currentTabs).catch(handleError);
+}
+
+// 最後に始めた保存。次の保存はこれが済んでから始める
+let lastSave: Promise<void> = Promise.resolve();
+
+/**
+ * ウィンドウの保存を順番待ちに入れる。
+ * 2つのウィンドウの保存が並行すると、両方が同じindexを取って後の書き込みが
+ * 先のブロックを上書きする。元のタブは両方とも閉じるため、片方のタブが
+ * どこにも残らない
+ * @param {number} windowId アイコンを押したウィンドウのid
+ */
+function enqueueSave(windowId: number): void {
+  // 失敗はここで受ける。次の保存まで止めない
+  lastSave = lastSave.then(() => saveWindowTabs(windowId)).catch(handleError);
 }
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -70,5 +87,5 @@ chrome.action.onClicked.addListener((tab) => {
   if (tab.windowId == null) {
     return;
   }
-  saveWindowTabs(tab.windowId).catch(handleError);
+  enqueueSave(tab.windowId);
 });
