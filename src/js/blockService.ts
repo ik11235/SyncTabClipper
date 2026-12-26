@@ -43,10 +43,7 @@ export namespace blockService {
     tabs: chrome.tabs.Tab[],
     createdAt: Date,
   ): Promise<model.NewBlock[]> {
-    let rest: model.Tab[] = tabs.map((tab) => ({
-      url: tab.url!,
-      title: tab.title!,
-    }));
+    let rest: model.Tab[] = tabs.map(toBlockTab);
     const whole: model.NewBlock = { createdAt: createdAt, tabs: rest };
     if (await fitsInItem(whole)) {
       return [whole];
@@ -58,6 +55,21 @@ export namespace blockService {
       rest = rest.slice(count);
     }
     return blocks;
+  }
+
+  /**
+   * 開いているタブを、保存する形にする。
+   * 読み込みが始まったばかりのタブはurlもtitleも空で、行き先は
+   * pendingUrlにだけ入る。空のまま保存すると、元のタブは閉じるので
+   * 行き先が失われる。名前も空だと一覧で押せないため、URLで補う
+   * @param {chrome.tabs.Tab} tab 開いているタブ
+   * @return {model.Tab} 保存するタブ
+   */
+  function toBlockTab(tab: chrome.tabs.Tab): model.Tab {
+    // どちらも無ければ空文字列にする。urlのキーごと無くすと、名前が読める
+    // タブまで壊れたタブとして表示される
+    const url = tab.url || tab.pendingUrl || '';
+    return { url: url, title: tab.title || url };
   }
 
   async function fitsInItem(
