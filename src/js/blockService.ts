@@ -19,21 +19,94 @@ export namespace blockService {
   // （v1のエクスポートはブロックの素の配列で版数を持たないため、ここには含めない）
   export const SUPPORTED_EXPORT_VERSIONS: readonly number[] = [2];
 
-  export function createBlock(
+  // 1つで上限を超えるタブを伝えるときの、名前の長さの上限。
+  // 名前のないページではURLがそのまま名前になり、上限を超えるほど長いことがある
+  const TOO_LARGE_TAB_TITLE_MAX_LENGTH = 50;
+
+  // 分割するときに、各ブロックに残しておく余裕（バイト）。
+  // 名前・ロック・お気に入りは、あとから同じ1件に書き足される。上限いっぱいまで
+  // 詰めると、分割したブロックだけそれらを付けられなくなる。
+  // 入力欄の上限の100文字がすべて違う漢字でも、増えるのは実測で680バイト程度
+  const SPLIT_RESERVE_BYTES = 768;
+
+  /**
+   * 開いているタブから、保存するブロックを作る(#263)。
+   * storage.syncには1件あたりの上限があるため、1ブロックに収まらなければ
+   * タブの順番を保ったまま分割する。全体の上限も小さいので、先頭から
+   * 入るだけ詰めてブロックの数を抑える。
+   * 分けたブロックは作成日が同じなので、一覧でも分けた順に並ぶ
+   * @param {chrome.tabs.Tab[]} tabs 保存するタブ
+   * @param {Date} createdAt 作成日
+   * @return {Promise<model.NewBlock[]>} 1件ずつ書き込める大きさのブロック
+   */
+  export async function createBlocks(
     tabs: chrome.tabs.Tab[],
     createdAt: Date,
-    index: number,
-  ): model.Block {
-    const blockTabs: model.Tab[] = tabs.map((tab) => ({
+  ): Promise<model.NewBlock[]> {
+    let rest: model.Tab[] = tabs.map((tab) => ({
       url: tab.url!,
       title: tab.title!,
     }));
+    const whole: model.NewBlock = { createdAt: createdAt, tabs: rest };
+    if (await fitsInItem(whole)) {
+      return [whole];
+    }
+    const blocks: model.NewBlock[] = [];
+    while (rest.length > 0) {
+      const count = await countTabsToPack(rest, createdAt);
+      blocks.push({ createdAt: createdAt, tabs: rest.slice(0, count) });
+      rest = rest.slice(count);
+    }
+    return blocks;
+  }
 
-    return {
-      indexNum: index,
-      createdAt: createdAt,
-      tabs: blockTabs,
-    };
+  async function fitsInItem(
+    block: model.NewBlock,
+    reserveBytes = 0,
+  ): Promise<boolean> {
+    return chromeService.storage.fitsInItem(
+      await deflateBlock(block),
+      reserveBytes,
+    );
+  }
+
+  /**
+   * 分割するときに、先頭から何件のタブを1ブロックに詰めるかを返す。
+   * 圧縮後の大きさは圧縮してみるまで分からないため、二分探索で絞る。
+   * 1件だけでも書き込めないタブがあれば、それ以上分けられないので例外を投げる
+   * @param {model.Tab[]} tabs 残りのタブ。1件以上
+   * @param {Date} createdAt 作成日
+   * @return {Promise<number>} 詰める件数。1以上
+   */
+  async function countTabsToPack(
+    tabs: model.Tab[],
+    createdAt: Date,
+  ): Promise<number> {
+    const first: model.NewBlock = { createdAt, tabs: tabs.slice(0, 1) };
+    if (!(await fitsInItem(first))) {
+      // 残りだけ保存すると、どのタブが保存されていないのかを利用者が
+      // 見分けられないため、全体をやめて原因を伝える
+      throw new Error(
+        chrome.i18n.getMessage('content_msg_tab_too_large', [
+          String(tabs[0]!.title).slice(0, TOO_LARGE_TAB_TITLE_MAX_LENGTH),
+        ]),
+      );
+    }
+    // fittingは詰めてよいと確かめた件数、tooManyは詰められない件数。
+    // 件数と大きさが比例しなくても、返す件数は必ず収まる。
+    // 1件だけのときは余裕を残せなくても保存を優先する
+    let fitting = 1;
+    let tooMany = tabs.length + 1;
+    while (tooMany - fitting > 1) {
+      const middle = Math.floor((fitting + tooMany) / 2);
+      const block = { createdAt, tabs: tabs.slice(0, middle) };
+      if (await fitsInItem(block, SPLIT_RESERVE_BYTES)) {
+        fitting = middle;
+      } else {
+        tooMany = middle;
+      }
+    }
+    return fitting;
   }
 
   /**
@@ -101,7 +174,7 @@ export namespace blockService {
     return 'broken' in entry;
   }
 
-  function blockToJsonObj(block: model.Block): object {
+  function blockToJsonObj(block: model.NewBlock): object {
     return {
       created_at: block.createdAt.getTime(),
       tabs: block.tabs,
@@ -258,7 +331,7 @@ export namespace blockService {
     };
   }
 
-  export function blockToJson(block: model.Block): string {
+  export function blockToJson(block: model.NewBlock): string {
     return JSON.stringify(blockToJsonObj(block));
   }
 
@@ -318,7 +391,7 @@ export namespace blockService {
     }
   }
 
-  export async function deflateBlock(block: model.Block): Promise<string> {
+  export async function deflateBlock(block: model.NewBlock): Promise<string> {
     // 圧縮アルゴリズムの変更に備え、バージョン情報は圧縮ペイロードの外側に置く
     const version = {
       v: CURRENT_SCHEMA_VERSION,

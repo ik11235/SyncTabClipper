@@ -11,6 +11,7 @@ import { chromeService } from '../chromeService';
 import Header from './header';
 import { ErrorDisplay } from './error';
 import { ErrorBoundary } from './errorBoundary';
+import { NoticeDisplay } from './notice';
 import Main from './main';
 import SideBar from './sideBar';
 
@@ -262,10 +263,11 @@ const App: React.FC = () => {
         </div>
       </div>
 
-      {/* エラー表示はブロック読み込みの成否に依存させず常にレンダリングする */}
+      {/* エラーとお知らせの表示はブロック読み込みの成否に依存させず常にレンダリングする */}
       <div className="uk-grid">
         <div className="uk-width-1-1">
           <ErrorDisplay />
+          <NoticeDisplay />
         </div>
       </div>
 
