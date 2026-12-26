@@ -525,6 +525,39 @@ describe('Block', (): void => {
     }
   });
 
+  // カードの中で移っただけなら、開いたときのボタンへ戻す。
+  // 名前の編集中、操作リンクの行はinertなので実ブラウザではここへ移れないが、
+  // jsdomはinertによるフォーカス遮断を実装していない。カードの範囲を
+  // cardRootRefで見分けていることを確かめるために、その差を使っている
+  test('保存を待っている間にカード内の別要素へ移っていたら編集ボタンへ戻す', async (): Promise<void> => {
+    let resolveSave: () => void = () => {};
+    const updateBlock = jest.fn().mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
+    await mount(
+      [{ url: 'https://example.com/a', title: 'title-a' }],
+      updateBlock,
+    );
+
+    await openTitleEditor();
+    await typeTitle('調査中のタブ');
+    await saveTitle();
+
+    const inCard = container.querySelector<HTMLButtonElement>('.add_tab')!;
+    inCard.focus();
+    // 移せていないとbodyからの復帰になり、カードの範囲を見ないまま通る
+    expect(document.activeElement).toBe(inCard);
+    await act(async () => {
+      resolveSave();
+    });
+
+    expect(document.activeElement).toBe(
+      container.querySelector('.block-title-edit'),
+    );
+  });
+
   test('Escapeキーで名前の編集をやめる', async (): Promise<void> => {
     const updateBlock = jest.fn().mockResolvedValue(undefined);
     await mount(
@@ -2349,6 +2382,33 @@ describe('Block リンクの追加', (): void => {
     } finally {
       outside.remove();
     }
+  });
+
+  // 名前の編集と同じく、カードの中で移っただけなら開いたボタンへ戻す。
+  // 移り先のヘッダは実ブラウザではinertで塞がれている
+  test('保存を待っている間にカード内の別要素へ移っていたら追加ボタンへ戻す', async (): Promise<void> => {
+    let resolveSave: () => void = () => {};
+    const updateBlock = jest.fn().mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
+    await mount(updateBlock);
+
+    await clickAddTab();
+    await type('.edit-tab-title', 'title-b');
+    await type('.edit-tab-url', 'https://example.com/b');
+    await save();
+
+    // タブの書き込み中は他のボタンがdisabledになるため、削除ボタンへ移す
+    const inCard = container.querySelector<HTMLButtonElement>('.block-delete')!;
+    inCard.focus();
+    expect(document.activeElement).toBe(inCard);
+    await act(async () => {
+      resolveSave();
+    });
+
+    expect(document.activeElement).toBe(container.querySelector('.add_tab'));
   });
 
   // 着地でタブが全部消えるとカードごとアンマウントされ、
