@@ -1,0 +1,22 @@
+name: Check npm overrides
+
+# 親ライブラリの更新で不要になった package.json の overrides を見つける
+on:
+  schedule:
+    - cron: "23 0 * * 1" # 毎週月曜 9:23 JST（00分の混雑帯を避ける）
+  pull_request:
+    paths:
+      - "**/package.json"
+      - "**/package-lock.json"
+      - ".github/workflows/check-overrides.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ik11235/npm-overrides-check@v1
